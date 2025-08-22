@@ -397,17 +397,19 @@ export class WakaTime {
   }
 
   private onChangeTextDocument(e: vscode.TextDocumentChangeEvent): void {
+    const experimentalAIDetectionEnabled = this.isExperimentalAIDetectionEnabled();
+
     if (Utils.isAIChatSidebar(e.document?.uri)) {
       this.isAICodeGenerating = true;
       this.AIdebounceCount = 0;
-    } else if (Utils.isPossibleAICodeInsert(e)) {
+    } else if (experimentalAIDetectionEnabled && Utils.isPossibleAICodeInsert(e)) {
       const now = Date.now();
       if (this.recentlyAIPasted(now) && this.hasAICapabilities) {
         this.isAICodeGenerating = true;
         this.AIdebounceCount = 0;
       }
       this.AIrecentPastes.push(now);
-    } else if (Utils.isPossibleHumanCodeInsert(e)) {
+    } else if (!experimentalAIDetectionEnabled || Utils.isPossibleHumanCodeInsert(e)) {
       this.AIrecentPastes = [];
       if (this.isAICodeGenerating) {
         this.AIdebounceCount++;
@@ -932,6 +934,12 @@ export class WakaTime {
       return platform;
     }
     return null;
+  }
+
+  private isExperimentalAIDetectionEnabled(): boolean {
+    return (
+      vscode.workspace.getConfiguration().get<boolean>('wakatime.experimentalAIDetection') ?? true
+    );
   }
 
   private getApiUrl(): string {
