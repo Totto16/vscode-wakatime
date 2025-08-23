@@ -15,7 +15,6 @@ export enum LogLevel {
   ERROR,
 }
 
-export const AI_RECENT_PASTES_TIME_MS = 500;
 export const TIME_BETWEEN_HEARTBEATS_MS = 120000;
 export const SEND_BUFFER_SECONDS = 30;
 
@@ -30,8 +29,7 @@ export interface Heartbeat {
   project_folder?: string;
   project_root_count?: number;
   language?: string;
-  category?: 'debugging' | 'ai coding' | 'building' | 'code reviewing';
-  ai_line_changes?: number;
-  human_line_changes?: number;
+  category?: 'debugging'| 'building' | 'code reviewing';
+  line_changes?: number;
   is_unsaved_entity?: boolean;
 }

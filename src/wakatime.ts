@@ -4,19 +4,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
-import {
-  AI_RECENT_PASTES_TIME_MS,
-  COMMAND_DASHBOARD,
-  Heartbeat,
-  LogLevel,
-  SEND_BUFFER_SECONDS,
-} from './constants';
+import { COMMAND_DASHBOARD, Heartbeat, LogLevel, SEND_BUFFER_SECONDS } from './constants';
 import { Options, Setting } from './options';
 
 import { Dependencies } from './dependencies';
 import { Desktop } from './desktop';
 import { Logger } from './logger';
-import { FileSelectionMap, LineCounts, Lines, Utils } from './utils';
+import { FileSelectionMap, Lines, Utils } from './utils';
 
 export class WakaTime {
   private agentName: string;
@@ -29,14 +23,9 @@ export class WakaTime {
   private lastHeartbeat: number = 0;
   private lastDebug: boolean = false;
   private lastCompile: boolean = false;
-  private lastAICodeGenerating: boolean = false;
   private dedupe: FileSelectionMap = {};
   private debounceId: any = null;
   private debounceMs = 50;
-  private AIDebounceId: any = null;
-  private AIdebounceMs = 1000;
-  private AIdebounceCount = 0;
-  private AIrecentPastes: number[] = [];
   private dependencies: Dependencies;
   private options: Options;
   private logger: Logger;
@@ -50,8 +39,6 @@ export class WakaTime {
   private extensionPath: string;
   private isCompiling: boolean = false;
   private isDebugging: boolean = false;
-  private isAICodeGenerating: boolean = false;
-  private hasAICapabilities: boolean = false;
   private currentlyFocusedFile: string;
   private teamDevsForFileCache = {};
   private resourcesLocation: string;
@@ -60,7 +47,7 @@ export class WakaTime {
   private heartbeats: Heartbeat[] = [];
   private lastSent: number = 0;
   private linesInFiles: Lines = {};
-  private lineChanges: LineCounts = { ai: {}, human: {} };
+  private lineChanges: Lines = {};
 
   constructor(extensionPath: string, logger: Logger) {
     this.extensionPath = extensionPath;
@@ -84,8 +71,6 @@ export class WakaTime {
         const extension = vscode.extensions.getExtension('WakaTime.vscode-wakatime');
         this.extension = (extension != undefined && extension.packageJSON) || { version: '0.0.0' };
         this.agentName = Utils.getEditorName();
-
-        this.hasAICapabilities = Utils.checkAICapabilities();
 
         this.options.getSetting('settings', 'disabled', false, (disabled: Setting) => {
           this.disabled = disabled.value === 'true';
@@ -477,46 +462,11 @@ export class WakaTime {
 
   private onChangeSelection(e: vscode.TextEditorSelectionChangeEvent): void {
     if (e.kind === vscode.TextEditorSelectionChangeKind.Command) return;
-    if (Utils.isAIChatSidebar(e.textEditor?.document?.uri)) {
-      this.isAICodeGenerating = true;
-    }
     this.updateLineNumbers();
     this.onEvent(false);
   }
 
-  private onChangeTextDocument(e: vscode.TextDocumentChangeEvent): void {
-    const experimentalAIDetectionEnabled = this.options.isExperimentalAIDetectionEnabled();
-
-
-    if (Utils.isAIChatSidebar(e.document?.uri)) {
-      this.isAICodeGenerating = true;
-      this.AIdebounceCount = 0;
-    } else if (experimentalAIDetectionEnabled && Utils.isPossibleAICodeInsert(e)) {
-      const now = Date.now();
-      if (this.recentlyAIPasted(now) && this.hasAICapabilities) {
-        this.isAICodeGenerating = true;
-        this.AIdebounceCount = 0;
-      }
-      this.AIrecentPastes.push(now);
-    } else if (!experimentalAIDetectionEnabled || Utils.isPossibleHumanCodeInsert(e)) {
-      this.AIrecentPastes = [];
-      if (this.isAICodeGenerating) {
-        this.AIdebounceCount++;
-        clearTimeout(this.AIDebounceId);
-        this.AIDebounceId = setTimeout(() => {
-          if (this.AIdebounceCount > 1) {
-            this.isAICodeGenerating = false;
-          }
-        }, this.AIdebounceMs);
-      }
-    } else if (this.isAICodeGenerating) {
-      this.AIdebounceCount = 0;
-      clearTimeout(this.AIDebounceId);
-      this.updateLineNumbers();
-    }
-
-    if (!this.isAICodeGenerating) return;
-
+  private onChangeTextDocument(_e: vscode.TextDocumentChangeEvent): void {
     this.onEvent(false);
   }
 
@@ -554,7 +504,7 @@ export class WakaTime {
     const prev = this.linesInFiles[file] ?? current;
     const delta = current - prev;
 
-    const changes = this.isAICodeGenerating ? this.lineChanges.ai : this.lineChanges.human;
+    const changes = this.lineChanges;
     changes[file] = (changes[file] ?? 0) + delta;
 
     this.linesInFiles[file] = current;
@@ -587,8 +537,7 @@ export class WakaTime {
             Utils.enoughTimePassed(this.lastHeartbeat, time) ||
             this.lastFile !== file ||
             this.lastDebug !== this.isDebugging ||
-            this.lastCompile !== this.isCompiling ||
-            this.lastAICodeGenerating !== this.isAICodeGenerating
+            this.lastCompile !== this.isCompiling
           ) {
             this.appendHeartbeat(
               doc,
@@ -597,13 +546,11 @@ export class WakaTime {
               isWrite,
               this.isCompiling,
               this.isDebugging,
-              this.isAICodeGenerating,
             );
             this.lastFile = file;
             this.lastHeartbeat = time;
             this.lastDebug = this.isDebugging;
             this.lastCompile = this.isCompiling;
-            this.lastAICodeGenerating = this.isAICodeGenerating;
           }
         }
       }
@@ -617,7 +564,6 @@ export class WakaTime {
     isWrite: boolean,
     isCompiling: boolean,
     isDebugging: boolean,
-    isAICoding: boolean,
   ): Promise<void> {
     if (!this.dependencies.isCliInstalled()) return;
 
@@ -636,18 +582,15 @@ export class WakaTime {
       lineno: selection.line + 1,
       cursorpos: selection.character + 1,
       lines_in_file: doc.lineCount,
-      ai_line_changes: this.lineChanges.ai[file],
-      human_line_changes: this.lineChanges.human[file],
+      line_changes: this.lineChanges[file],
     };
 
-    this.lineChanges = { ai: {}, human: {} };
+    this.lineChanges = {};
 
     if (isDebugging) {
       heartbeat.category = 'debugging';
     } else if (isCompiling) {
       heartbeat.category = 'building';
-    } else if (isAICoding) {
-      heartbeat.category = 'ai coding';
     } else if (Utils.isPullRequest(doc.uri)) {
       heartbeat.category = 'code reviewing';
     }
@@ -702,11 +645,8 @@ export class WakaTime {
       args.push('--category', heartbeat.category);
     }
 
-    if (heartbeat.ai_line_changes) {
-      args.push('--ai-line-changes', String(heartbeat.ai_line_changes));
-    }
-    if (heartbeat.human_line_changes) {
-      args.push('--human-line-changes', String(heartbeat.human_line_changes));
+    if (heartbeat.line_changes) {
+      args.push('--human-line-changes', String(heartbeat.line_changes));
     }
 
     if (this.isMetricsEnabled) args.push('--metrics');
@@ -1058,11 +998,6 @@ export class WakaTime {
     } else {
       this.updateTeamStatusBarTextForOther();
     }
-  }
-
-  private recentlyAIPasted(time: number): boolean {
-    this.AIrecentPastes = this.AIrecentPastes.filter((x) => x + AI_RECENT_PASTES_TIME_MS >= time);
-    return this.AIrecentPastes.length > 3;
   }
 
   private isDuplicateHeartbeat(file: string, time: number, selection: vscode.Position): boolean {

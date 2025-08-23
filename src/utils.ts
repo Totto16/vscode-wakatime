@@ -131,16 +131,6 @@ export class Utils {
     return uri.scheme === 'pr';
   }
 
-  public static isAIChatSidebar(uri: vscode.Uri | undefined): boolean {
-    if (!uri) return false;
-    if (uri.fsPath.endsWith('.log')) return false;
-    return uri.scheme === 'vscode-chat-code-block';
-  }
-
-  public static isPossibleAICodeInsert(e: vscode.TextDocumentChangeEvent): boolean {
-    if (e.document.fileName.endsWith('.log')) return false;
-    return e.contentChanges.length === 1 && e.contentChanges?.[0].text.trim().length > 2;
-  }
 
   public static getFocusedFile(document?: vscode.TextDocument): string | undefined {
     const doc = document ?? vscode.window.activeTextEditor?.document;
@@ -154,17 +144,6 @@ export class Utils {
     }
   }
 
-  public static isPossibleHumanCodeInsert(e: vscode.TextDocumentChangeEvent): boolean {
-    if (e.contentChanges.length !== 1) return false;
-    if (
-      e.contentChanges?.[0].text.trim().length === 1 &&
-      e.contentChanges?.[0].text !== '\n' &&
-      e.contentChanges?.[0].text !== '\r'
-    )
-      return true;
-    if (e.contentChanges?.[0].text.length === 0) return true;
-    return false;
-  }
 
   public static getEditorName(): string {
     if (this.appNames[vscode.env.appName]) {
@@ -217,9 +196,4 @@ export interface FileSelectionMap {
 
 export interface Lines {
   [fileName: string]: number;
-}
-
-export interface LineCounts {
-  ai: Lines;
-  human: Lines;
 }
